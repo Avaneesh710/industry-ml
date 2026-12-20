@@ -13,7 +13,7 @@ if [[ -z "${VIRTUAL_ENV:-}" ]]; then
     source .venv/bin/activate
   fi
 fi
-# set -euo pipefail, from Step 1: stop at the first error, treat undefined variables as errors, and let a failure anywhere in a pipeline count.
+# set -euo pipefail (the same first line as init_db.sh and refresh_features.sh): stop at the first error, treat undefined variables as errors, and let a failure anywhere in a pipeline count.
 # cd "$(dirname "$0")/..": $0 is the script's own path, so this moves to the project root wherever you run the script from.
 # ${VIRTUAL_ENV:-} means "the value of VIRTUAL_ENV, or an empty string if it isn't set". Without :-, the -u option would stop the script whenever the venv isn't active.
 # The two activate paths exist because Windows venvs put it in Scripts/ and Linux ones in bin/.
@@ -36,6 +36,7 @@ run_step() {
   run_step "refresh features" bash scripts/refresh_features.sh
   run_step "factor models" python -m industry_ml.factors
   run_step "baselines" python -m industry_ml.baselines
+  run_step "models" python -m industry_ml.models
   run_step "tests" python -m pytest -q
 } 2>&1 | tee "$log_file"
 

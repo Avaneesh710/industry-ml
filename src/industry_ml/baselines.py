@@ -14,7 +14,8 @@ from industry_ml.evaluation import (
     score,
     walk_forward,
 )
-from industry_ml.results import replace_rows
+from industry_ml.results import replace_models, replace_rows
+
 
 def historical_mean(panel: pd.DataFrame, folds) -> pd.Series:
     # Each industries avg past excess return, using only months before test year
@@ -63,7 +64,7 @@ def pooled_ols(panel: pd.DataFrame, ranked: pd.DataFrame, folds) -> pd.Series:
 # The target is target_cs, the demeaned return
 # np.linalg.lstsq solves least squares directly, ols but without the standard errors, which aren't needed for prediction. 
 # coef, *_ = … keeps the first returned value and discards the rest (residuals, rank, singular values).
-# pd.Series(X_test @ coef, index=…) keeps each prediction attached to its original row number, so later steps can line predictions up with targets.
+# pd.Series(X_test @ coef, index=…) keeps each prediction attached to its original row number, so score() in evaluation.py can line predictions up with targets.
 
 
 def main():
@@ -101,6 +102,8 @@ def main():
     with get_connection() as conn:
         replace_rows(conn, "results.predictions", out)
         replace_rows(conn, "results.model_scores", scores)
+        replace_models(conn, "results.predictions", out)
+        replace_models(conn, "results.model_scores", scores)
 
     table = scores.pivot(index="model", columns="metric", values="value")
     print(table[["ic_mean", "ic_t", "spread_mean", "spread_t", "r2_oos_cs"]].round(4).to_string())
@@ -108,5 +111,4 @@ def main():
 if __name__ == "__main__":
     main()
 
-#
 

@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 from industry_ml.ingest import french
+
 #SAMPLE is a miniature Ken French file written by hand, with the awkward cases built in:
 # the trailing space in "Food ", missing codes, an annual table to skip, and an industry with zero firms.
 SAMPLE = """This file was created using the 202609 CRSP database.

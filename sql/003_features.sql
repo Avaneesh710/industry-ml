@@ -130,7 +130,7 @@ WINDOW
 -- The feature is still called rev_1m, after the stock-market convention; a model learns from the data which way it points.
 
 -- Long-term reversal (3 to 5 years): past long-run losers tend to do slightly better later. mom_36_13 captures that horizon, ending a year back so it doesn't overlap mom_12_1.
--- Whether these effects still hold in your data, after costs, is what Steps 5 to 7 test. 3.10 has a first rough look.
+-- Whether these effects still hold in this data is tested out of sample by evaluation.py, baselines.py and models.py.
 
 
 -- Volatility:  sample standard deviation, and the square root of time: s = √((n - 1)⁻¹ ∑ⁿᵢ₌₁(xᵢ - x̄)²)

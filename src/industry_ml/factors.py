@@ -173,7 +173,7 @@ def main() -> None:
         replace_rows(conn, "results.pca_loadings", pc_long)
 
     # All four tables are written on one connection. Each replace_rows call is its own transaction, so a crash halfway would leave some tables updated and others not.
-    #  For results that are regenerated on every run that's acceptable; Step 2's raw data, which can't be regenerated so easily, got stricter treatment.
+    #  For results that are regenerated on every run that's acceptable. The raw tables, which can't be regenerated so easily, get stricter treatment: ingest/load.py replaces each one inside a single transaction.
 
 
 

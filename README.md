@@ -2,9 +2,9 @@
 
 **Predicting which US industries will outperform next month, with a PostgreSQL data pipeline, factor models and machine learning.**
 
-The project ingests 100 years of returns for 49 US industry portfolios (July 1926 to September 2026), builds point-in-time features in SQL, studies the return structure with factor regressions and principal component analysis, and sets up a leak-proof walk-forward framework for testing prediction models. Everything runs from one command and is checked by 39 automated tests, including tests that prove no feature uses information from the future.
+The project ingests 100 years of returns for 49 US industry portfolios (July 1926 to September 2026), builds point-in-time features in SQL, studies the return structure with factor regressions and principal component analysis, and tests simple baselines and four machine-learning models in a leak-proof walk-forward framework. Everything runs from one command and is checked by 46 automated tests, including tests that prove no feature uses information from the future.
 
-> **Status:** steps 1 to 5 of 8 are complete: data pipeline, feature engineering, factor analysis, evaluation framework and baselines. Machine-learning models (step 6), a portfolio backtest (step 7) and continuous integration (step 8) are in progress. See the [roadmap](#roadmap).
+> **Status:** the data pipeline, feature engineering, factor analysis, evaluation framework, baselines and machine-learning models are complete. A portfolio backtest and continuous integration are in progress. See the [roadmap](#roadmap).
 
 ## Key findings so far
 
@@ -13,6 +13,7 @@ The project ingests 100 years of returns for 49 US industry portfolios (July 192
 - **More factors explain more variance but price industries worse.** Average R² rises from 0.53 (CAPM) to 0.60 (Fama-French five-factor model), yet significant alphas rise from 5 to 15 of 49, against about 2.5 expected by chance.
 - **Momentum is the baseline to beat.** Ranking industries by their past-year return gives an out-of-sample information coefficient of 0.043 (t = 3.2) and a top-minus-bottom quintile spread of 0.60% a month before costs, from 1990 to 2026. A linear model on all six features does worse (IC 0.034).
 - **Leakage is easy to commit and invisible in the results.** Letting the test year into training made a useless baseline look like the best model in the study (t-statistic 0.9 rising to 7.1). The walk-forward code and tests are built to prevent this.
+- **Machine learning does not beat momentum here.** Ridge, lasso, gradient-boosted trees and a neural network, each tuned on validation years, reach ICs of 0.030 to 0.041 against momentum's 0.043; a paired test finds no model significantly different from momentum (best: lasso, −0.001, t = −0.2). Every model relies mainly on momentum. Through their credit-spread interactions the models largely avoided momentum's April 2009 crash (lasso long-short +9.1% against momentum's −35.6%), but over the full period that flexibility cost about as much as it saved. With 49 industries and only a few independent return drivers, there is too little signal for flexible models to exploit.
 
 ## Pipeline
 
@@ -24,13 +25,13 @@ flowchart LR
     D -->|atomic COPY| E[(raw schema<br/>5 tables)]
     E -->|SQL window functions| F[(features.panel<br/>33,593 rows)]
     E --> G[Factor models and PCA<br/>NumPy]
-    F --> H[Walk-forward evaluation<br/>and baselines]
+    F --> H[Walk-forward evaluation<br/>baselines and ML models]
     G --> I[(results schema)]
     H --> I
-    I --> J[pytest: 39 tests]
+    I --> J[pytest: 46 tests]
 ```
 
-`bash scripts/run_pipeline.sh` runs every stage in order (database setup, ingestion, feature refresh, factor models, baselines, tests) and writes a timestamped log to `logs/`. Every stage is idempotent, so the pipeline can be re-run safely at any time.
+`bash scripts/run_pipeline.sh` runs every stage in order (database setup, ingestion, feature refresh, factor models, baselines, machine-learning models, tests) and writes a timestamped log to `logs/`. Every stage is idempotent, so the pipeline can be re-run safely at any time.
 
 ## Data
 
@@ -74,26 +75,36 @@ Least squares and Newey-West (HAC) standard errors are implemented directly in N
 - **Splits:** walk-forward with an expanding training window, five validation years and one test year, refitted annually from 1990 to 2026 (37 folds).
 - **Metrics:** monthly Spearman information coefficient (IC) and its t-statistic, top-minus-bottom quintile spread, and out-of-sample R² against a zero forecast.
 
+### 5. Machine-learning models (`src/industry_ml/models.py`)
+Inputs are the six ranked features plus 18 interactions with past-only macro z-scores (for the linear models and the network), or the six ranked features plus raw macro values (for the trees). Ridge regression is implemented in closed form and checked against scikit-learn; the lasso, histogram gradient boosting and a two-layer neural network (averaged over three seeds) use scikit-learn. For every fold, each model's hyperparameters are chosen by validation IC, then the model is refitted on all prior data. Permutation importance and a paired IC-difference test against momentum (Newey-West t-statistic) are reported, and an equal-weighted ensemble averages the four models' within-month ranks. A "spy" model test proves no fit ever sees validation or test months.
+
 ## Results so far
 
-Out-of-sample baselines, February 1990 to September 2026 (440 months):
+Out-of-sample predictions, February 1990 to September 2026 (440 months), sorted by mean IC:
 
-| Baseline | Mean IC | IC t-stat | Long-short spread (% per month) | Spread t-stat |
+| Model | Mean IC | IC t-stat | Long-short spread (% per month) | Spread t-stat |
 |---|---:|---:|---:|---:|
-| Momentum (12-1) | 0.043 | 3.2 | 0.60 | 2.5 |
-| Pooled OLS on 6 ranked features | 0.034 | 2.7 | 0.43 | 2.1 |
-| Last month's return | 0.019 | 1.6 | 0.37 | 1.9 |
-| Industry historical mean | 0.008 | 0.9 | 0.00 | 0.0 |
+| Momentum (12-1), baseline | 0.043 | 3.2 | 0.60 | 2.5 |
+| Lasso | 0.041 | 3.3 | 0.58 | 2.9 |
+| Ensemble of four models | 0.040 | 3.3 | 0.51 | 2.7 |
+| Gradient-boosted trees | 0.037 | 3.3 | 0.56 | 3.0 |
+| Pooled OLS on 6 ranked features, baseline | 0.034 | 2.7 | 0.43 | 2.1 |
+| Neural network | 0.030 | 2.8 | 0.43 | 2.4 |
+| Ridge | 0.030 | 2.5 | 0.28 | 1.5 |
+| Last month's return, baseline | 0.019 | 1.6 | 0.37 | 1.9 |
+| Industry historical mean, baseline | 0.008 | 0.9 | 0.00 | 0.0 |
+
+No model's IC is significantly different from momentum's in a paired, month-by-month test, and permutation importance shows momentum is the main input of every model.
 
 ![Cumulative information coefficient of the four baselines since 1990](docs/figures/cumulative_ic.png)
 
-Momentum's signal is real but noisy: its monthly IC has a standard deviation of 0.28 and is positive in only 55% of months. In April 2009, as markets rebounded from the financial crisis, its IC was −0.84 and the long-short strategy lost 36% in a single month, a well-documented "momentum crash".
+Momentum's signal is real but noisy: its monthly IC has a standard deviation of 0.28 and is positive in only 55% of months. In April 2009, as markets rebounded from the financial crisis, its IC was −0.84 and the long-short strategy lost 36% in a single month, a well-documented "momentum crash". The machine-learning models largely sidestepped that month: credit spreads were 4.3 standard deviations above their past average, and the credit-spread interactions made their rankings almost uncorrelated with momentum's.
 
 ![Security market line: average excess return against CAPM beta for 49 industries](docs/figures/security_market_line.png)
 
 ![Eigenvalues of the industry correlation matrix against the Marchenko-Pastur noise band](docs/figures/eigenvalue_spectrum.png)
 
-All results are before transaction costs and without correction for testing several signals; step 7 addresses both.
+All results are before transaction costs and without correction for testing several signals; the portfolio backtest on the roadmap addresses both.
 
 ## Project structure
 
@@ -108,15 +119,17 @@ industry-ml/
 │   ├── 002_raw_tables.sql    # raw tables with constraints and load log
 │   ├── 003_features.sql      # feature views and materialised panel
 │   ├── 004_results.sql       # factor model and PCA results
-│   └── 005_predictions.sql   # out-of-sample predictions and scores
+│   ├── 005_predictions.sql   # out-of-sample predictions and scores
+│   └── 006_models.sql        # tuning records and feature importance
 ├── src/industry_ml/
 │   ├── db.py                 # connection helpers
 │   ├── ingest/               # download, parse and load raw data
 │   ├── factors.py            # OLS, Newey-West, factor models, PCA
 │   ├── evaluation.py         # rank features, walk-forward folds, metrics
 │   ├── baselines.py          # benchmark predictors
+│   ├── models.py             # ridge, lasso, boosted trees, neural network
 │   └── results.py            # write results tables
-├── tests/                    # 39 pytest tests
+├── tests/                    # 46 pytest tests
 ├── notebooks/04_explore.ipynb
 ├── docs/figures/
 ├── pyproject.toml
@@ -138,7 +151,7 @@ cp .env.example .env                 # then set the passwords and FRED_API_KEY
 bash scripts/run_pipeline.sh
 ```
 
-The first run downloads about 1 MB of data; later runs use the cache. A successful run ends with `39 passed`. Tests can also be run on their own with `pytest -q` once the pipeline has populated the database.
+The first run downloads about 1 MB of data; later runs use the cache. A successful run takes a few minutes (the models stage is the slowest) and ends with `46 passed`. Tests can also be run on their own with `pytest -q` once the pipeline has populated the database.
 
 ## Testing
 
@@ -150,6 +163,7 @@ The first run downloads about 1 MB of data; later runs use the cache. A successf
 | `test_features.py` | 6 | panel structure, pandas re-implementation, no look-ahead |
 | `test_factors.py` | 8 | OLS against simulated data and statsmodels, PCA properties, noise band |
 | `test_eval.py` | 10 | rank transform, fold boundaries, metrics, baselines use only the past |
+| `test_models.py` | 7 | ridge against scikit-learn, lasso sparsity, past-only z-scores, fold isolation (spy), saved results |
 
 ## Roadmap
 
@@ -158,7 +172,7 @@ The first run downloads about 1 MB of data; later runs use the cache. A successf
 - [x] 3. Point-in-time features with SQL window functions and look-ahead tests
 - [x] 4. Factor models (CAPM, Fama-French) and PCA with random matrix theory
 - [x] 5. Prediction framework: walk-forward splits, IC scoring, baselines
-- [ ] 6. Models: ridge and lasso, gradient-boosted trees, a small neural network, tuned on validation years
+- [x] 6. Models: ridge and lasso, gradient-boosted trees, a small neural network, tuned on validation years
 - [ ] 7. Portfolio backtest: Sharpe ratio, drawdowns, turnover, transaction costs, bootstrap significance
 - [ ] 8. Continuous integration with GitHub Actions and a PostgreSQL service
 
@@ -171,6 +185,8 @@ The first run downloads about 1 MB of data; later runs use the cache. A successf
 - Laloux, Cizeau, Bouchaud and Potters (1999), "Noise Dressing of Financial Correlation Matrices", *Physical Review Letters*
 - Newey and West (1987), *Econometrica*
 - Daniel and Moskowitz (2016), "Momentum Crashes", *Journal of Financial Economics*
+- Tibshirani (1996), "Regression Shrinkage and Selection via the Lasso", *Journal of the Royal Statistical Society B*
+- Friedman (2001), "Greedy Function Approximation: A Gradient Boosting Machine", *Annals of Statistics*
 
 ## Data acknowledgements
 

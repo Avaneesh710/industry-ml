@@ -19,6 +19,7 @@ from industry_ml.ingest.sources import (
     FRENCH_FILES,
     french_url,
 )
+
 RAW_DIR = PROJECT_ROOT / "data" / "raw"
 FRENCH_TARGETS = {                                # dispatch table: a dict whose values include functions (french.tidy_industries, without brackets, is the function itself, not a call).
     "industries": ("raw.industry_monthly", french.tidy_industries), #  One loop then handles all three files, and adding a fourth is one new line in the dict.

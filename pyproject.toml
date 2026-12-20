@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "industry-ml"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["numpy", "pandas", "psycopg[binary]>=3.2", "python-dotenv"]
+dependencies = ["numpy", "pandas", "psycopg[binary]>=3.2", "python-dotenv", "scikit-learn",]
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff", "ipykernel", "statsmodels", "matplotlib"]

@@ -7,7 +7,8 @@ always talk to the same database.
 """
 
 from pathlib import Path
-import pandas as pd 
+
+import pandas as pd
 import psycopg
 from dotenv import load_dotenv
 
