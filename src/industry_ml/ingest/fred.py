@@ -14,6 +14,7 @@ import pandas as pd
 from industry_ml.ingest.download import fetch
 from industry_ml.ingest.sources import FRED_API_URL
 
+
 def api_key() -> str:
     key = os.environ.get("FRED_API_KEY", "").strip()
     if not key:

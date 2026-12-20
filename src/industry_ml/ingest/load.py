@@ -3,7 +3,7 @@
 import logging
 
 import pandas as pd
-import psycopg                    # converts vals to plain python that psycog knows to read
+import psycopg  # converts vals to plain python that psycog knows to read
 from psycopg import sql
 
 log = logging.getLogger(__name__)

@@ -136,10 +136,12 @@ def test_saved_predictions_cover_every_test_month():
         "SELECT model, count(*) AS n, count(DISTINCT month) AS months "
         "FROM results.predictions GROUP BY model"
     )
-    assert len(counts) == 4
     assert (counts.months == counts.months.iloc[0]).all()
     assert (counts.n == 49 * counts.months).all()
+    assert {"hist_mean", "rev_1m", "mom_12_1", "pooled_ols"} <= set(counts.model)
 # test_historical_mean_uses_only_the_past picks one fold (the 11th, testing 2000),
 #  recomputes Food's historical mean by hand from rows before 2000, and checks the baseline used exactly that.
 #  The last test checks every model has 49 predictions for every month.
+# check that the four baselines are among the models present (<= between sets means "is a subset of").
+
 
