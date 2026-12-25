@@ -75,6 +75,11 @@ def walk_forward(panel: pd.DataFrame, first_test_year: int = FIRST_TEST_YEAR) ->
 def info_coeffs(df: pd.DataFrame) -> pd.Series:
     # Spearman rank correlation between prediction and outcome across industries, one value per month
     scored = df.dropna(subset=["target"]).copy()
+    if scored.empty:
+        # Every January the newest test year holds one month, whose outcome isn't known yet, so
+        # there is nothing to score. groupby().apply() on zero rows returns an empty TABLE, which
+        # breaks code expecting one value per month, so return an empty Series explicitly.
+        return pd.Series(dtype=float)
     scored["pred_rank"] = scored.groupby("month")["prediction"].rank()
     scored["target_rank"] = scored.groupby("month")["target"].rank()
     return scored.groupby("month")[["pred_rank", "target_rank"]].apply( lambda g: g["pred_rank"].corr(g["target_rank"]))

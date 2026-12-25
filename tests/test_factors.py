@@ -64,7 +64,7 @@ def test_newey_west_lag_rule():
     assert newey_west_lags(100) == 4
     assert newey_west_lags(687) == 6
 
-# test_newey_west_lag_rule checks two values worked out by hand, including the 6 from 4.5.
+# test_newey_west_lag_rule checks two values worked out by hand, including the 6 used for the full sample of 687 months.
 
 def test_sample_is_complete(data):
     returns, factors = data

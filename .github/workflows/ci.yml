@@ -1,0 +1,127 @@
+# Continuous integration: on every push to main and every pull request, GitHub
+# starts a clean Linux machine, checks the code style, then runs the whole
+# pipeline (database, ingestion, features, models, backtest, tests) from scratch.
+name: CI
+
+# WHEN to run.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:  # adds a "Run workflow" button, for running it by hand
+
+# What the workflow may do to the repository: read it, nothing else.
+permissions:
+  contents: read
+
+# If you push again while a run is still going, cancel the out-of-date run.
+concurrency:
+  group: ci-${{ github.ref }}  # github.ref is the branch or pull request
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-26.04  # a named version, not ubuntu-latest, so the operating system never changes unannounced
+    timeout-minutes: 5
+    steps:
+      - name: Copy the repository onto the machine
+        uses: actions/checkout@v7
+
+      - name: Install Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"  # quoted: without quotes YAML reads a number, and 3.10 would become 3.1
+
+      # Install only ruff, at the exact version in the lock file. grep prints the
+      # line "ruff==..." and $( ) hands it to pip.
+      - name: Check the code with ruff
+        run: |
+          python -m pip install "$(grep '^ruff==' requirements-dev.txt)"
+          ruff check .
+
+  pipeline:
+    name: Pipeline (Python ${{ matrix.python-version }})
+    needs: lint  # start only if lint passed: no point spending minutes on code with a typo
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30  # a hung step is stopped instead of running for hours
+
+    # A matrix runs one copy of the job per value, side by side.
+    strategy:
+      fail-fast: false  # if one version fails, still finish the other
+      matrix:
+        python-version: ["3.13", "3.15"]
+
+    # A service container: a real PostgreSQL 19 server that lives as long as the job.
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_PASSWORD: change-me  # the superuser password in .env.example; this server is thrown away after the run
+        ports:
+          - 5432:5432  # container port 5432 appears as localhost:5432 on the machine
+        # Wait until the server accepts connections before running any step.
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Copy the repository onto the machine
+        uses: actions/checkout@v7
+
+      - name: Install Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip  # keep downloaded packages between runs
+          cache-dependency-path: requirements-dev.txt  # new packages only when this file changes
+
+      # The same commands as the README's instructions, so CI also tests the README.
+      - name: Install the project
+        run: |
+          python -m venv .venv
+          source .venv/bin/activate
+          python -m pip install -r requirements-dev.txt
+          python -m pip install -e . --no-deps
+          cp .env.example .env
+
+      # Reuse this month's raw files. The key contains the month, so the first
+      # run of a new month finds no match and downloads fresh data.
+      - name: Find the current month
+        id: date
+        run: echo "month=$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached raw data
+        uses: actions/cache@v6
+        with:
+          path: data/raw
+          key: raw-data-${{ steps.date.outputs.month }}
+
+      # The FRED key comes from the repository's encrypted secrets. It is given to
+      # this one step as an environment variable and never written to a file.
+      - name: Run the full pipeline and all tests
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+        run: bash scripts/run_pipeline.sh
+
+      # Text sent to $GITHUB_STEP_SUMMARY is shown on the run's page. sed prints
+      # the lines from "=== backtest" to "--- backtest" in the log.
+      - name: Show the backtest table on the run page
+        run: |
+          {
+            echo '### Backtest (Python ${{ matrix.python-version }})'
+            echo '```text'
+            sed -n '/^=== backtest/,/^--- backtest/p' logs/*.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the log
+        if: always()  # especially when something failed
+        uses: actions/upload-artifact@v7
+        with:
+          name: pipeline-log-python-${{ matrix.python-version }}
+          path: logs/
+          if-no-files-found: ignore
+          retention-days: 14

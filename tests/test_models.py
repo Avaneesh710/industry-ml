@@ -1,6 +1,7 @@
 """Checks on the hand-written ridge, the lasso, the macro inputs, the fold
 logic, and the saved results."""
 
+# load_panel and walk_forward are new: they let the test count the folds itself.
 import itertools
 from typing import ClassVar
 
@@ -10,7 +11,7 @@ import pytest
 from sklearn.linear_model import Ridge
 
 from industry_ml.db import read_sql
-from industry_ml.evaluation import Fold
+from industry_ml.evaluation import Fold, load_panel, walk_forward
 from industry_ml.models import (
     FEATURES,
     MACRO,
@@ -128,7 +129,10 @@ def test_results_are_complete():
         "SELECT model, test_year, sum(chosen::int) AS n FROM results.model_tuning GROUP BY 1, 2"
     )
     assert (tuning["n"] == 1).all()  # exactly one winning setting per model and year
-    assert len(tuning) == len(SPECS) * 37
+    # One fold per test year. Counted from the data, not typed in, because a new
+    # fold appears every January.
+    n_folds = len(walk_forward(load_panel()))
+    assert len(tuning) == len(SPECS) * n_folds
 
     importance = read_sql("SELECT count(*) AS n FROM results.feature_importance")["n"][
         0

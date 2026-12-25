@@ -99,6 +99,20 @@ def test_information_coefficient_matches_scipy():
             stats.spearmanr(g.prediction, g.target).statistic
         )
 
+def test_information_coefficient_is_empty_when_no_outcome_is_known():
+    # The state of the data every January: one new month with no outcome yet.
+    df = pd.DataFrame(
+        {
+            "month": pd.to_datetime(["2027-01-01"] * 3),
+            "prediction": [0.1, 0.2, 0.3],
+            "target": [np.nan] * 3,
+        }
+    )
+    ic = info_coeffs(df)
+    assert isinstance(ic, pd.Series)  # not a DataFrame, which is what apply() returns here
+    assert ic.empty
+    assert np.isnan(ic.mean())  # a single number, which later averages skip
+
 
 def test_r2_oos_worked_example():
     # Forecasting 1, 1 when the outcomes are 2, 0: errors 1, -1 against outcomes 2, 0.
@@ -119,7 +133,7 @@ def test_long_short_on_a_perfect_forecast():
     # Top fifth holds 8 and 9, bottom fifth 0 and 1: 8.5 - 0.5 = 8.
     assert long_short_returns(df).iloc[0] == pytest.approx(8.0)
 # The IC is compared with SciPy's own Spearman correlation on random data: an independent implementation, 
-# The R² test is the worked example from 5.7, plus the fact that forecasting zero scores exactly zero.
+# The R² test is the worked example done by hand, plus the fact that forecasting zero scores exactly zero.
 # The long-short test uses a perfect forecast of 10 industries: the top fifth holds outcomes 8 and 9, 
 # the bottom fifth 0 and 1, so the spread is 8.5 − 0.5 = 8.
 
