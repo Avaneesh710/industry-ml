@@ -2,9 +2,9 @@
 
 **Predicting which US industries will outperform next month, with a PostgreSQL data pipeline, factor models and machine learning.**
 
-The project ingests 100 years of returns for 49 US industry portfolios (July 1926 to September 2026), builds point-in-time features in SQL, studies the return structure with factor regressions and principal component analysis, and tests simple baselines and four machine-learning models in a leak-proof walk-forward framework. Everything runs from one command and is checked by 46 automated tests, including tests that prove no feature uses information from the future.
+The project ingests 100 years of returns for 49 US industry portfolios (July 1926 to September 2026), builds point-in-time features in SQL, studies the return structure with factor regressions and principal component analysis, and tests simple baselines and four machine-learning models in a leak-proof walk-forward framework. The predictions are then turned into long-short portfolios and backtested with trading costs, bootstrap confidence intervals and factor attribution. Everything runs from one command and is checked by 54 automated tests, including tests that no feature uses information from the future and that each portfolio earns only the month after its prediction.
 
-> **Status:** the data pipeline, feature engineering, factor analysis, evaluation framework, baselines and machine-learning models are complete. A portfolio backtest and continuous integration are in progress. See the [roadmap](#roadmap).
+> **Status:** the data pipeline, feature engineering, factor analysis, evaluation framework, baselines, machine-learning models and portfolio backtest are complete. Continuous integration is in progress. See the [roadmap](#roadmap).
 
 ## Key findings so far
 
@@ -14,6 +14,8 @@ The project ingests 100 years of returns for 49 US industry portfolios (July 192
 - **Momentum is the baseline to beat.** Ranking industries by their past-year return gives an out-of-sample information coefficient of 0.043 (t = 3.2) and a top-minus-bottom quintile spread of 0.60% a month before costs, from 1990 to 2026. A linear model on all six features does worse (IC 0.034).
 - **Leakage is easy to commit and invisible in the results.** Letting the test year into training made a useless baseline look like the best model in the study (t-statistic 0.9 rising to 7.1). The walk-forward code and tests are built to prevent this.
 - **Machine learning does not beat momentum here.** Ridge, lasso, gradient-boosted trees and a neural network, each tuned on validation years, reach ICs of 0.030 to 0.041 against momentum's 0.043; a paired test finds no model significantly different from momentum (best: lasso, −0.001, t = −0.2). Every model relies mainly on momentum. Through their credit-spread interactions the models largely avoided momentum's April 2009 crash (lasso long-short +9.1% against momentum's −35.6%), but over the full period that flexibility cost about as much as it saved. With 49 industries and only a few independent return drivers, there is too little signal for flexible models to exploit.
+- **Trading costs remove the models' apparent edge.** Before costs, the lasso and boosted trees have higher Sharpe ratios than momentum (0.49 against 0.42). They also trade almost twice as much, so at 10 basis points per unit traded all three land between 0.33 and 0.35, below the market's 0.61. A block bootstrap cannot separate any model from momentum (lasso minus momentum: 95% interval −0.21 to +0.21).
+- **Industry momentum is largely stock momentum.** Its alpha is 9.3% a year against the Fama-French five factors (t = 3.6), but 1.7% (t = 1.1) once the stock-momentum factor is included. Its average return fell from 13.6% a year in the 1990s to 4.7% from 2000, after the effect was published in 1999, but the change is not statistically significant (t = −1.6) and the market's return fell over the same periods too.
 
 ## Pipeline
 
@@ -28,10 +30,12 @@ flowchart LR
     F --> H[Walk-forward evaluation<br/>baselines and ML models]
     G --> I[(results schema)]
     H --> I
-    I --> J[pytest: 46 tests]
+    I --> K[Portfolio backtest<br/>costs, bootstrap, attribution]
+    K --> I
+    I --> J[pytest: 54 tests]
 ```
 
-`bash scripts/run_pipeline.sh` runs every stage in order (database setup, ingestion, feature refresh, factor models, baselines, machine-learning models, tests) and writes a timestamped log to `logs/`. Every stage is idempotent, so the pipeline can be re-run safely at any time.
+`bash scripts/run_pipeline.sh` runs every stage in order (database setup, ingestion, feature refresh, factor models, baselines, machine-learning models, portfolio backtest, tests) and writes a timestamped log to `logs/`. Every stage is idempotent, so the pipeline can be re-run safely at any time.
 
 ## Data
 
@@ -78,11 +82,20 @@ Least squares and Newey-West (HAC) standard errors are implemented directly in N
 ### 5. Machine-learning models (`src/industry_ml/models.py`)
 Inputs are the six ranked features plus 18 interactions with past-only macro z-scores (for the linear models and the network), or the six ranked features plus raw macro values (for the trees). Ridge regression is implemented in closed form and checked against scikit-learn; the lasso, histogram gradient boosting and a two-layer neural network (averaged over three seeds) use scikit-learn. For every fold, each model's hyperparameters are chosen by validation IC, then the model is refitted on all prior data. Permutation importance and a paired IC-difference test against momentum (Newey-West t-statistic) are reported, and an equal-weighted ensemble averages the four models' within-month ranks. A "spy" model test proves no fit ever sees validation or test months.
 
+### 6. Portfolio backtest (`src/industry_ml/backtest.py`)
+- **Portfolio:** each month, $1 long the top-quintile industries and $1 short the bottom quintile, equally weighted and held for the month after the prediction.
+- **Costs:** turnover is measured from the weights each leg has drifted to by month end, and every unit traded is charged 0 to 50 basis points (10 is the headline).
+- **Significance:** 95% intervals for each Sharpe ratio, and for its difference from momentum's, come from a stationary block bootstrap (5,000 resamples, mean block 12 months). All strategies share the same resampled months, so the differences are paired.
+- **Attribution:** returns are regressed on the CAPM, five-factor and five-factor-plus-momentum models with Newey-West standard errors.
+- **Subperiods:** returns are compared before and after 2000 (industry momentum was published in 1999), and between bull and bear markets, where a bear market means a negative market return over the previous 24 months.
+
 ## Results so far
+
+### Prediction accuracy
 
 Out-of-sample predictions, February 1990 to September 2026 (440 months), sorted by mean IC:
 
-| Model | Mean IC | IC t-stat | Long-short spread (% per month) | Spread t-stat |
+| Model | Mean IC | IC t-stat | Long-short spread before costs (% per month) | Spread t-stat |
 |---|---:|---:|---:|---:|
 | Momentum (12-1), baseline | 0.043 | 3.2 | 0.60 | 2.5 |
 | Lasso | 0.041 | 3.3 | 0.58 | 2.9 |
@@ -100,11 +113,31 @@ No model's IC is significantly different from momentum's in a paired, month-by-m
 
 Momentum's signal is real but noisy: its monthly IC has a standard deviation of 0.28 and is positive in only 55% of months. In April 2009, as markets rebounded from the financial crisis, its IC was −0.84 and the long-short strategy lost 36% in a single month, a well-documented "momentum crash". The machine-learning models largely sidestepped that month: credit spreads were 4.3 standard deviations above their past average, and the credit-spread interactions made their rankings almost uncorrelated with momentum's.
 
+### Portfolio backtest
+
+Long-short quintile portfolios held from February 1990 to September 2026 (440 months), sorted by Sharpe ratio after costs of 10 basis points per unit traded:
+
+| Strategy | Sharpe before costs | Sharpe after costs | 95% interval after costs | Turnover per month | Break-even cost (bps) | Max drawdown before costs |
+|---|---:|---:|---:|---:|---:|---:|
+| Market, long only (reference) | 0.61 | 0.61 | 0.25 to 0.99 | n/a | n/a | −54% |
+| Lasso | 0.49 | 0.35 | 0.06 to 0.65 | 1.61 | 36 | −40% |
+| Momentum (12-1) | 0.42 | 0.35 | 0.04 to 0.67 | 0.96 | 62 | −54% |
+| Gradient-boosted trees | 0.49 | 0.33 | 0.04 to 0.61 | 1.87 | 30 | −29% |
+| Ensemble of four models | 0.44 | 0.29 | −0.03 to 0.62 | 1.70 | 30 | −50% |
+
+Turnover is the amount bought plus the amount sold per $1 in each leg, so 4 would mean replacing the whole portfolio. The break-even cost is the cost per unit traded at which the average return falls to zero. The remaining strategies have Sharpe ratios of 0.22 or less after costs.
+
+![Growth of $1 after costs for the market, momentum, lasso and boosted-tree strategies](docs/figures/backtest_wealth.png)
+
+The long-short strategies are still useful alongside the market: momentum's correlation with it is −0.14, so a portfolio split equally between the two has a Sharpe ratio of 0.77 before costs and 0.71 after them, against 0.61 for the market alone.
+
+**Limitations.** Costs are a flat rate per unit traded, although trading was more expensive in the 1990s than today, and the fee for borrowing shorted stocks is not included. The intervals are not corrected for having tested several strategies on the same data.
+
+### Return structure
+
 ![Security market line: average excess return against CAPM beta for 49 industries](docs/figures/security_market_line.png)
 
 ![Eigenvalues of the industry correlation matrix against the Marchenko-Pastur noise band](docs/figures/eigenvalue_spectrum.png)
-
-All results are before transaction costs and without correction for testing several signals; the portfolio backtest on the roadmap addresses both.
 
 ## Project structure
 
@@ -120,7 +153,8 @@ industry-ml/
 │   ├── 003_features.sql      # feature views and materialised panel
 │   ├── 004_results.sql       # factor model and PCA results
 │   ├── 005_predictions.sql   # out-of-sample predictions and scores
-│   └── 006_models.sql        # tuning records and feature importance
+│   ├── 006_models.sql        # tuning records and feature importance
+│   └── 007_backtest.sql      # portfolio returns, summary statistics, factor attribution
 ├── src/industry_ml/
 │   ├── db.py                 # connection helpers
 │   ├── ingest/               # download, parse and load raw data
@@ -128,8 +162,9 @@ industry-ml/
 │   ├── evaluation.py         # rank features, walk-forward folds, metrics
 │   ├── baselines.py          # benchmark predictors
 │   ├── models.py             # ridge, lasso, boosted trees, neural network
+│   ├── backtest.py           # long-short portfolios, costs, bootstrap, attribution
 │   └── results.py            # write results tables
-├── tests/                    # 46 pytest tests
+├── tests/                    # 54 pytest tests
 ├── notebooks/04_explore.ipynb
 ├── docs/figures/
 ├── pyproject.toml
@@ -138,7 +173,7 @@ industry-ml/
 
 ## Running it
 
-**Requirements:** Python 3.13, PostgreSQL 18, Git Bash (on Windows) or any Bash shell, and a free [FRED API key](https://fredaccount.stlouisfed.org/apikeys).
+**Requirements:** Python 3.13 or newer (tested on 3.13 and 3.15), PostgreSQL 18, Git Bash (on Windows) or any Bash shell, and a free [FRED API key](https://fredaccount.stlouisfed.org/apikeys).
 
 ```bash
 git clone https://github.com/Avaneesh710/industry-ml.git
@@ -151,7 +186,7 @@ cp .env.example .env                 # then set the passwords and FRED_API_KEY
 bash scripts/run_pipeline.sh
 ```
 
-The first run downloads about 1 MB of data; later runs use the cache. A successful run takes a few minutes (the models stage is the slowest) and ends with `46 passed`. Tests can also be run on their own with `pytest -q` once the pipeline has populated the database.
+The first run downloads about 1 MB of data; later runs use the cache. A successful run takes a few minutes (the models stage is the slowest) and ends with `54 passed`. Tests can also be run on their own with `pytest -q` once the pipeline has populated the database.
 
 ## Testing
 
@@ -164,6 +199,7 @@ The first run downloads about 1 MB of data; later runs use the cache. A successf
 | `test_factors.py` | 8 | OLS against simulated data and statsmodels, PCA properties, noise band |
 | `test_eval.py` | 10 | rank transform, fold boundaries, metrics, baselines use only the past |
 | `test_models.py` | 7 | ridge against scikit-learn, lasso sparsity, past-only z-scores, fold isolation (spy), saved results |
+| `test_backtest.py` | 8 | portfolio weights, turnover with drift, drawdown, bootstrap blocks, factor regression, holding-month timing, saved results |
 
 ## Roadmap
 
@@ -173,7 +209,7 @@ The first run downloads about 1 MB of data; later runs use the cache. A successf
 - [x] 4. Factor models (CAPM, Fama-French) and PCA with random matrix theory
 - [x] 5. Prediction framework: walk-forward splits, IC scoring, baselines
 - [x] 6. Models: ridge and lasso, gradient-boosted trees, a small neural network, tuned on validation years
-- [ ] 7. Portfolio backtest: Sharpe ratio, drawdowns, turnover, transaction costs, bootstrap significance
+- [x] 7. Portfolio backtest: Sharpe ratio, drawdowns, turnover, transaction costs, bootstrap significance, factor attribution
 - [ ] 8. Continuous integration with GitHub Actions and a PostgreSQL service
 
 ## References
@@ -187,6 +223,7 @@ The first run downloads about 1 MB of data; later runs use the cache. A successf
 - Daniel and Moskowitz (2016), "Momentum Crashes", *Journal of Financial Economics*
 - Tibshirani (1996), "Regression Shrinkage and Selection via the Lasso", *Journal of the Royal Statistical Society B*
 - Friedman (2001), "Greedy Function Approximation: A Gradient Boosting Machine", *Annals of Statistics*
+- Politis and Romano (1994), "The Stationary Bootstrap", *Journal of the American Statistical Association*
 
 ## Data acknowledgements
 

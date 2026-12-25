@@ -37,6 +37,7 @@ run_step() {
   run_step "factor models" python -m industry_ml.factors
   run_step "baselines" python -m industry_ml.baselines
   run_step "models" python -m industry_ml.models
+  run_step "backtest" python -m industry_ml.backtest
   run_step "tests" python -m pytest -q
 } 2>&1 | tee "$log_file"
 

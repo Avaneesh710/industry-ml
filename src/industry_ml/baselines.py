@@ -14,7 +14,7 @@ from industry_ml.evaluation import (
     score,
     walk_forward,
 )
-from industry_ml.results import replace_models, replace_rows
+from industry_ml.results import replace_models
 
 
 def historical_mean(panel: pd.DataFrame, folds) -> pd.Series:
@@ -100,8 +100,6 @@ def main():
     scores = pd.DataFrame(scores)
 
     with get_connection() as conn:
-        replace_rows(conn, "results.predictions", out)
-        replace_rows(conn, "results.model_scores", scores)
         replace_models(conn, "results.predictions", out)
         replace_models(conn, "results.model_scores", scores)
 
